@@ -1,5 +1,4 @@
 using Newtonsoft.Json;
-using DevDude.AWSUploader.CacheInvalidation;
 using System;
 using System.Collections.Generic;
 using System.Net.Http;
@@ -7,12 +6,12 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace DevDude.AWSUploader.CacheInvalidation.ArvanCloud
+namespace DevDude.AddressablesUploader.Cdn
 {
     /// <summary>
-    /// ArvanCloud CDN implementation of the generic cache invalidation contract.
+    /// Purges ArvanCloud CDN cache for uploaded files.
     /// </summary>
-    public sealed class ArvanCloudCacheInvalidationProvider : ICacheInvalidationProvider
+    public sealed class ArvanCdnPurger : ICdnPurger
     {
         private readonly HttpClient _client;
         private readonly string _apiBaseUrl;
@@ -20,9 +19,9 @@ namespace DevDude.AWSUploader.CacheInvalidation.ArvanCloud
         private readonly int _maxUrlsPerRequest;
         private readonly int _retryCount;
 
-        public string ProviderName => "ArvanCloud CDN";
+        public string Name => "ArvanCloud CDN";
 
-        public ArvanCloudCacheInvalidationProvider(
+        public ArvanCdnPurger(
             string apiBaseUrl,
             string domain,
             string apiKey,
@@ -36,7 +35,7 @@ namespace DevDude.AWSUploader.CacheInvalidation.ArvanCloud
                 throw new ArgumentException("Arvan CDN domain is empty.", nameof(domain));
 
             if (string.IsNullOrWhiteSpace(apiKey))
-                throw new ArgumentException("ARVAN_API_KEY environment variable is missing.", nameof(apiKey));
+                throw new ArgumentException("Arvan API key is missing.", nameof(apiKey));
 
             if (maxUrlsPerRequest < 1)
                 throw new ArgumentOutOfRangeException(nameof(maxUrlsPerRequest));
@@ -57,7 +56,7 @@ namespace DevDude.AWSUploader.CacheInvalidation.ArvanCloud
             _client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
         }
 
-        public async Task InvalidateAsync(
+        public async Task PurgeAsync(
             IReadOnlyCollection<string> objectKeys,
             CancellationToken cancellationToken = default)
         {
@@ -95,12 +94,13 @@ namespace DevDude.AWSUploader.CacheInvalidation.ArvanCloud
                     await PurgeBatchAsync(urls, cancellationToken);
                     return;
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     throw;
                 }
-                catch (HttpRequestException exception)
+                catch (Exception exception) when (exception is HttpRequestException || exception is OperationCanceledException)
                 {
+                    // OperationCanceledException without a cancelled token is an HttpClient timeout.
                     lastException = exception;
 
                     if (attempt == _retryCount)
@@ -111,7 +111,7 @@ namespace DevDude.AWSUploader.CacheInvalidation.ArvanCloud
             }
 
             throw new HttpRequestException(
-                $"Arvan CDN cache purge failed after {_retryCount} attempts.",
+                $"Arvan CDN cache purge failed after {_retryCount} attempts: {lastException?.Message}",
                 lastException);
         }
 

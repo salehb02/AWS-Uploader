@@ -1,115 +1,116 @@
-# AWS Addressables Uploader
+# Addressables S3 Uploader
 
-Upload Unity Addressables builds to any S3-compatible object storage, then optionally invalidate
-the cache of the CDN in front of it.
+Compare a Unity Addressables build with the files in an S3-compatible bucket, upload only what
+changed, and optionally purge the CDN in front of it.
+
+There are no third-party DLLs: requests are signed with AWS Signature V4 by a small built-in client,
+so the package cannot conflict with another copy of the AWS SDK in your project.
 
 ## Requirements
 
 - Unity 2022.3 or newer
-- An S3-compatible bucket: AWS S3, ArvanCloud Object Storage, MinIO, Cloudflare R2,
-  Backblaze B2, or a compatible service
-- An Addressables build under `<project>/ServerData/<localFolder>/<version>/<platform>`, where
-  `localFolder` may contain any number of nested folders
+- An S3-compatible bucket: AWS S3, ArvanCloud Object Storage, Cloudflare R2, Backblaze B2, MinIO,
+  or a compatible service
+- Addressables builds under `<project>/ServerData/<build folder>/<version>/<platform>`, where the
+  build folder may be nested, such as `MyGame` or `Company/MyGame`
 
 ## Install
 
 In Unity, open **Window > Package Manager**, select **+ > Add package from git URL**, and enter:
 
 ```text
-https://github.com/salehb02/AWS-Uploader.git#1.1.0
+https://github.com/salehb02/AWS-Uploader.git#2.0.0
 ```
 
-The uploader window is available at **Tools > DevDude > Addressables Uploader**.
+## Setup (once per project)
 
-## One-time setup
+1. Open **Tools > DevDude > Addressables Uploader** and select **Create Settings**
+   (or **Assets > Create > DevDude > Addressables Uploader Settings**).
+2. In the settings Inspector, fill in the fields. A box at the top lists anything still missing.
+   - **Storage**: pick a provider from **Presets**, then enter the bucket, access key ID and secret
+     key. **Advanced** holds the region and path-style option. Select **Test Connection** to check.
+   - **Folders**: **Browse** to the folder inside `ServerData` that holds your version folders.
+     The Inspector shows the versions it found and where files will be uploaded.
+   - **Upload** and **CDN**: the defaults suit versioned Addressables builds.
 
-### 1. Configure the S3 secret
+### Secrets
 
-The secret key is deliberately not stored in the Unity asset. Set it as a system environment
-variable, then restart Unity Hub and Unity.
+The secret key and the Arvan API key are stored in EditorPrefs on this computer, keyed to the
+settings asset. They are never written to the asset or committed, so each teammate enters their own
+once. EditorPrefs is plain text (the registry on Windows, a plist on macOS), so use keys that have
+only the permissions listed below. Environment variables are not read; code that builds
+`UploadOptions` itself must set `UploadOptions.SecretKey`.
 
-```powershell
-setx S3_SECRET_KEY "your-s3-secret-key"
-```
+### Settings reference
 
-`AWS_SECRET_KEY` is also accepted for backwards compatibility. Never commit either secret to Git.
-
-### 2. Create an upload settings asset
-
-Create it from **Assets > Create > DevDude > AWS Upload Settings**, then configure:
-
-| Field | Example / guidance |
+| Field | Guidance |
 | --- | --- |
-| `serviceUrl` | `https://s3.ir-thr-at1.arvanstorage.ir` or your provider endpoint |
-| `bucketName` | Your bucket name |
-| `accessKey` | S3 access key, not the secret key |
-| `localFolder` | Any relative path below `ServerData`, for example `MyGame`, `Company/MyGame`, or `Client/Production/MyGame` |
-| `remoteFolder` | Root directory inside the bucket, usually `Addressables` |
-| `forcePathStyle` | Keep enabled for most S3-compatible providers; disable for AWS S3 virtual-hosted endpoints if needed |
-| `authenticationRegion` | Optional; enter the provider's S3 region only when it requires one |
-
-### 3. Choose access and caching behavior
-
-By default, uploaded objects are private. Enable `makeUploadedFilesPublic` only when the bucket or
-CDN requires public object ACLs.
-
-The default cache headers are suitable for versioned Addressables builds:
-
-- `catalogCacheControl`: `no-cache` for catalog and `.hash` files
-- `contentCacheControl`: `public, max-age=31536000, immutable` for bundles and versioned content
-
-`uploadChangedFilesOnly` is enabled by default. Disable it for one deployment when you need to
-replace every remote file without changing its contents, such as after correcting S3 metadata.
-
-Adjust them if your release/versioning strategy differs.
-
-`localFolder` must remain relative to `ServerData`; absolute paths and paths that escape that
-directory are rejected.
+| Endpoint | Provider endpoint without bucket or path, e.g. `https://s3.ir-thr-at1.arvanstorage.ir` |
+| Region (Advanced) | Only when your provider requires one. Defaults to `us-east-1` |
+| Path-Style URLs (Advanced) | On for most S3-compatible providers; off for AWS S3 virtual-hosted endpoints |
+| Build Folder | Folder inside `ServerData` that holds version folders |
+| Remote Folder | Folder inside the bucket, usually `Addressables` |
+| Skip Unchanged Files | Turn off for one upload to replace every file, e.g. after fixing metadata |
+| Delete Remote-Only Files | Delete files in the remote build folder that are not in the local build |
+| Public Read (Advanced) | Only when the bucket or CDN requires public-read objects |
+| Cache-Control (Advanced) | `no-cache` for catalogs and `.hash` files; `public, max-age=31536000, immutable` for bundles |
 
 ## Upload a build
 
-1. Build Addressables normally.
-2. Open **Tools > DevDude > Addressables Uploader**.
-3. Assign the settings asset.
-4. Select **Detect Latest Addressables Build**.
-5. Select **Generate Upload Plan** and review the files to upload, skip, or delete.
-6. Select **Upload**.
+1. Build Addressables.
+2. Open **Tools > DevDude > Addressables Uploader**. The latest version and your active platform
+   are selected; change them in **Build** if needed.
+3. Select **Compare with Bucket**. The window lists each file to upload (new, changed) or delete,
+   with sizes. Nothing changes yet.
+4. Select **Upload** and confirm. What you reviewed is exactly what runs: if a file, the settings
+   or the selected build changed since comparing, the window asks you to compare again.
 
-The uploader hashes local files, compares them with `.upload-manifest.json` in the bucket, and
-uploads only changed files. If `deleteRemovedFiles` is enabled, remote files missing locally are
-deleted as well. S3 delete calls are batched safely.
+### How files are compared
 
-## ArvanCloud CDN cache invalidation
+The uploader lists the files under `<remote folder>/<version>/<platform>/` in the bucket and compares
+each local file with its remote copy: a different size means changed, otherwise the local MD5 is
+compared with the remote ETag. There is no manifest file, so the comparison always reflects what is
+really in the bucket.
 
-To invalidate Arvan CDN after a successful deployment:
+An ETag is only an MD5 for single-part uploads without SSE-KMS encryption. Files uploaded another way
+are shown as **can't compare** and uploaded once more; after that they compare normally. Uploads send
+`Content-MD5`, so the storage rejects a corrupted transfer.
 
-1. Set `cacheInvalidationProvider` to `ArvanCloud`.
-2. Set `cdnDomain` to the public CDN domain only, for example `cdn.example.com`.
-   Do not enter `https://`, a bucket name, or a path.
-3. Create an Arvan API key that can purge CDN cache.
-4. Store it as an environment variable and restart Unity Hub and Unity:
+Bundles upload first; catalogs (`.json`, or `catalog*.bin` in Addressables 2.x) and `.hash` files
+upload only after every bundle succeeded, so players never get a catalog that references missing
+bundles. If an upload fails, compare again: files that made it show as unchanged.
 
-```powershell
-setx ARVAN_API_KEY "your-arvan-api-key"
-```
+With **Delete Remote-Only Files** on, remote files in the build's folder that are missing locally
+are deleted in batches of 1000. With it off, the window says how many are kept.
 
-`ARVAN_API_KEY` is a secret. Do not put it in a Unity asset, source code, Git, or a build log.
-The provider invalidates uploaded and deleted files only after the S3 work and manifest upload have
-succeeded. Purge requests are batched and retried on transient request failures.
+Upgrading from 1.x: the old `.upload-manifest.json` appears as a remote-only file. Delete it, or let
+one upload with **Delete Remote-Only Files** on remove it.
 
-## Add another CDN provider
+### Required permissions
 
-Cache invalidation is independent from S3. Implement `ICacheInvalidationProvider`, convert the
-received object keys to the URL/path form expected by your CDN, and call its API.
+The access key needs `s3:ListBucket` on the bucket, `s3:PutObject` on the upload prefix,
+`s3:PutObjectAcl` when **Public Read** is on, and `s3:DeleteObject` when **Delete Remote-Only Files**
+is on.
+
+## ArvanCloud CDN purge
+
+1. In **CDN**, set **Purge After Upload** to `ArvanCloud`.
+2. Set **CDN Domain** to the public domain only, e.g. `cdn.example.com` (no `https://` or path).
+3. Create an Arvan API key that can purge the CDN cache and paste it into **API Key**.
+
+Uploaded and deleted files are purged after all S3 work succeeded. Purge requests are batched and
+retried. If the purge still fails, the files stay uploaded and the window offers **Retry CDN Purge**.
+
+## Add another CDN
+
+Implement `ICdnPurger` and convert the object keys it receives to the URLs your CDN expects.
 
 ```csharp
-public sealed class MyCacheProvider : ICacheInvalidationProvider
+public sealed class MyCdnPurger : ICdnPurger
 {
-    public string ProviderName => "My CDN";
+    public string Name => "My CDN";
 
-    public Task InvalidateAsync(
-        IReadOnlyCollection<string> objectKeys,
-        CancellationToken cancellationToken = default)
+    public Task PurgeAsync(IReadOnlyCollection<string> objectKeys, CancellationToken cancellationToken = default)
     {
         // Call the CDN purge API for objectKeys here.
         return Task.CompletedTask;
@@ -119,18 +120,29 @@ public sealed class MyCacheProvider : ICacheInvalidationProvider
 }
 ```
 
-For code-driven uploads, assign the provider to `UploadConfig.CacheInvalidationProvider`. To expose
-it in the Editor settings, add it to `CacheInvalidationProviderType` and construct it in
-`AWSUploaderWindow.CreateCacheInvalidationProvider`.
+From code, assign it to `UploadOptions.CdnPurger`. To offer it in the settings Inspector, add it to
+`CdnProvider` and construct it in `UploaderSettings.CreateCdnPurger`.
+
+## Upload from code
+
+```csharp
+var options = settings.CreateUploadOptions(localFolder, version, platform, includeCdnPurger: true);
+
+using var uploader = new S3Uploader(options);
+var plan = await uploader.CreatePlanAsync();   // review plan.ToUpload / plan.ToDelete
+await uploader.UploadAsync(plan);
+```
 
 ## Troubleshooting
 
 | Problem | Check |
 | --- | --- |
-| `S3_SECRET_KEY environment variable is missing` | Set the variable, then fully restart Unity Hub and Unity. |
-| Bucket access fails | Confirm endpoint, bucket name, access key, secret key, region, and path-style setting. |
-| No build is detected | Confirm Addressables output exists under `ServerData/<localFolder>/<version>/<platform>`. Nested `localFolder` paths are supported. |
-| No files are uploaded | Generate a new plan; unchanged files are intentionally skipped. |
-| CDN still serves stale files | Confirm the public CDN domain is used for `cdnDomain`, the API key has purge permission, and the CDN points at the same S3 paths. |
-| Files return `AccessDenied` | Enable `makeUploadedFilesPublic` only if your origin/CDN setup needs public object ACLs, or configure private-origin access in the CDN. |
-| Unity reports an unsupported `Content-Encoding` | This package uploads with S3 chunked encoding disabled. Disable `uploadChangedFilesOnly` for one deployment to overwrite previously affected files, then enable it again. |
+| `Secret key is missing` | Paste it into **Secret Key** in the settings Inspector. |
+| Connection fails | Check endpoint, bucket, access key, secret key, region and path-style setting, then **Test Connection**. |
+| `AccessDenied` when comparing | The key needs `s3:ListBucket` on the bucket. |
+| No build is found | Check that builds exist under `ServerData/<build folder>/<version>/<platform>`. |
+| `SignatureDoesNotMatch` | Check the secret key and region. Non-AWS providers default to `us-east-1`. |
+| `File changed after comparing` | Compare again after the build finishes. |
+| CDN still serves old files | Check that **CDN Domain** is the public domain, the API key can purge, and the CDN points at the same paths. |
+| Players get `AccessDenied` | Turn on **Public Read** only if your CDN needs public objects, or configure private-origin access in the CDN. |
+| Unity reports an unsupported `Content-Encoding` | Files uploaded by 1.0.x used chunked encoding. Turn off **Skip Unchanged Files** for one upload, then back on. |

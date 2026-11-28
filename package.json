@@ -1,8 +1,8 @@
 {
   "name": "com.devdude.aws-uploader",
-  "version": "1.1.0",
-  "displayName": "AWS Addressables Uploader",
-  "description": "Upload Unity Addressables to S3 compatible storage.",
+  "version": "2.0.0",
+  "displayName": "Addressables S3 Uploader",
+  "description": "Compare and upload Unity Addressables builds to S3-compatible storage, with optional CDN purge.",
   "unity": "2022.3",
   "author": {
     "name": "DevDude"
