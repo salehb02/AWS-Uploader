@@ -63,35 +63,45 @@ namespace DevDude.AddressablesUploader
         /// Hashes every uploadable file below the local folder on a background thread.
         /// Keys are relative paths with forward slashes.
         /// </summary>
+        /// <param name="progress">hashedFiles, totalFiles. Called from the background thread.</param>
         public static Task<Dictionary<string, LocalFile>> ScanAsync(
             UploadOptions options,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            Action<int, int> progress = null)
         {
-            return Task.Run(() => ScanLocalFiles(options, cancellationToken), cancellationToken);
+            return Task.Run(() => ScanLocalFiles(options, cancellationToken, progress), cancellationToken);
         }
 
         public static Dictionary<string, LocalFile> ScanLocalFiles(
             UploadOptions options,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            Action<int, int> progress = null)
         {
-            var files = new Dictionary<string, LocalFile>(StringComparer.Ordinal);
             var ignoredExtensions = new HashSet<string>(options.IgnoredExtensions, StringComparer.OrdinalIgnoreCase);
             var ignoredFiles = new HashSet<string>(options.IgnoredFiles, StringComparer.OrdinalIgnoreCase);
+            var toHash = new List<(string Path, string RelativePath)>();
 
             foreach (var file in Directory.GetFiles(options.LocalFolder, "*", SearchOption.AllDirectories))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
                 var relativePath = Path.GetRelativePath(options.LocalFolder, file).Replace("\\", "/");
 
-                if (ShouldIgnore(file, relativePath, options, ignoredExtensions, ignoredFiles))
-                    continue;
+                if (!ShouldIgnore(file, relativePath, options, ignoredExtensions, ignoredFiles))
+                    toHash.Add((file, relativePath));
+            }
+
+            var files = new Dictionary<string, LocalFile>(StringComparer.Ordinal);
+
+            foreach (var (file, relativePath) in toHash)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
 
                 files[relativePath] = new LocalFile
                 {
                     Md5 = ComputeMd5(file),
                     Size = new FileInfo(file).Length
                 };
+
+                progress?.Invoke(files.Count, toHash.Count);
             }
 
             return files;

@@ -13,6 +13,8 @@ so the package cannot conflict with another copy of the AWS SDK in your project.
   or a compatible service
 - Addressables builds under `<project>/ServerData/<build folder>/<version>/<platform>`, where the
   build folder may be nested, such as `MyGame` or `Company/MyGame`
+- Optional: Addressables 1.21 or newer, for the profile check and **Build Content**. Without it the
+  uploader still works from the folders in `ServerData`.
 
 ## Install
 
@@ -35,11 +37,12 @@ https://github.com/salehb02/AWS-Uploader.git#2.0.0
 
 ### Secrets
 
-The secret key and the Arvan API key are stored in EditorPrefs on this computer, keyed to the
-settings asset. They are never written to the asset or committed, so each teammate enters their own
-once. EditorPrefs is plain text (the registry on Windows, a plist on macOS), so use keys that have
-only the permissions listed below. Environment variables are not read; code that builds
-`UploadOptions` itself must set `UploadOptions.SecretKey`.
+The access key ID, the secret key and the Arvan API key are stored in EditorPrefs on this computer,
+keyed to the settings asset. They are never written to the asset or committed, so each teammate
+enters their own once and can use their own keys. EditorPrefs is plain text (the registry on Windows,
+a plist on macOS), so use keys that have only the permissions listed below. Environment variables
+are not read; code that builds `UploadOptions` itself must set `UploadOptions.AccessKey` and
+`UploadOptions.SecretKey`.
 
 ### Settings reference
 
@@ -53,17 +56,31 @@ only the permissions listed below. Environment variables are not read; code that
 | Skip Unchanged Files | Turn off for one upload to replace every file, e.g. after fixing metadata |
 | Delete Remote-Only Files | Delete files in the remote build folder that are not in the local build |
 | Public Read (Advanced) | Only when the bucket or CDN requires public-read objects |
-| Cache-Control (Advanced) | `no-cache` for catalogs and `.hash` files; `public, max-age=31536000, immutable` for bundles |
+| Catalog Cache-Control (Advanced) | `no-cache`. For catalogs, `.hash` files and every file without a content hash in its name |
+| Hashed Bundle Cache-Control (Advanced) | `public, max-age=31536000, immutable`. Only for bundles named `<name>_<32-character hash>.bundle` (Bundle Naming Mode **Append Hash**) |
 
 ## Upload a build
 
-1. Build Addressables.
-2. Open **Tools > DevDude > Addressables Uploader**. The latest version and your active platform
-   are selected; change them in **Build** if needed.
-3. Select **Compare with Bucket**. The window lists each file to upload (new, changed) or delete,
+1. Open **Tools > DevDude > Addressables Uploader**.
+2. In **Build**, pick the Addressables **Profile** and select **Build Content**, or build Addressables
+   yourself. **Build Content** deletes the profile's previous remote build in `ServerData` first, so
+   the folder holds only this build and the remote-only list is exact. It keeps
+   `addressables_content_state.bin`, which content updates need, and builds for the active platform.
+3. The latest version and your active platform are selected; change them in **Build** if needed.
+4. Select **Compare with Bucket**. The window lists each file to upload (new, changed) or delete,
    with sizes. Nothing changes yet.
-4. Select **Upload** and confirm. What you reviewed is exactly what runs: if a file, the settings
+5. Select **Upload** and confirm. What you reviewed is exactly what runs: if a file, the settings
    or the selected build changed since comparing, the window asks you to compare again.
+
+### Profile check
+
+With Addressables installed, the **Build** section checks the selected profile against the upload
+path. A remote group that builds to `ServerData/<build folder>/1.2.0/Android` uploads to
+`<remote folder>/1.2.0/Android`, so its load path must end with that, for example
+`https://cdn.example.com/<remote folder>/1.2.0/Android`. The window warns when a remote group or the
+remote catalog loads from somewhere else, or builds outside the build folder, and the upload
+confirmation repeats the warning. Paths are evaluated for the active platform and app version, and
+the same layout is assumed for the other versions and platforms.
 
 ### How files are compared
 
@@ -76,15 +93,29 @@ An ETag is only an MD5 for single-part uploads without SSE-KMS encryption. Files
 are shown as **can't compare** and uploaded once more; after that they compare normally. Uploads send
 `Content-MD5`, so the storage rejects a corrupted transfer.
 
-Bundles upload first; catalogs (`.json`, or `catalog*.bin` in Addressables 2.x) and `.hash` files
-upload only after every bundle succeeded, so players never get a catalog that references missing
-bundles. If an upload fails, compare again: files that made it show as unchanged.
+Files upload in three steps, each only after the previous one fully succeeded: bundles, then
+catalogs (`.json`, or `catalog*.bin` in Addressables 2.x), then `.hash` files. Players download a new
+catalog only when its hash changes, so the hash changes last, once the catalog and every bundle it
+references are in place. If an upload fails, compare again: files that made it show as unchanged.
+
+Only bundles whose name ends with a content hash get the long Cache-Control: a new build gives
+changed content a new name. Every other file can change under the same name, so it gets the catalog
+Cache-Control. Set the remote groups' **Bundle Naming Mode** to **Append Hash** (the default) to get
+long caching for bundles.
 
 With **Delete Remote-Only Files** on, remote files in the build's folder that are missing locally
 are deleted in batches of 1000. With it off, the window says how many are kept.
 
 Upgrading from 1.x: the old `.upload-manifest.json` appears as a remote-only file. Delete it, or let
 one upload with **Delete Remote-Only Files** on remove it.
+
+Upgrading from 2.0.0:
+
+- The access key ID moves from the settings asset to this computer the first time the settings or
+  the uploader window are opened. Save and commit the asset so the key leaves version control;
+  teammates then enter their own access key ID once.
+- Files already in the bucket keep their Cache-Control until uploaded again. To apply the new rule
+  to bundles without a content hash, turn off **Skip Unchanged Files** for one upload.
 
 ### Required permissions
 
@@ -137,7 +168,8 @@ await uploader.UploadAsync(plan);
 
 | Problem | Check |
 | --- | --- |
-| `Secret key is missing` | Paste it into **Secret Key** in the settings Inspector. |
+| `Access key ID is missing` or `Secret key is missing` | Paste it into the settings Inspector. Keys are stored per computer, so each teammate enters their own. |
+| A profile load path warning | Change **Remote Folder** or the profile's remote load path so the load path ends with the upload path the window shows. |
 | Connection fails | Check endpoint, bucket, access key, secret key, region and path-style setting, then **Test Connection**. |
 | `AccessDenied` when comparing | The key needs `s3:ListBucket` on the bucket. |
 | No build is found | Check that builds exist under `ServerData/<build folder>/<version>/<platform>`. |

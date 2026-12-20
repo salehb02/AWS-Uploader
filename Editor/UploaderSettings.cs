@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using DevDude.AddressablesUploader.Cdn;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Serialization;
 
@@ -21,8 +22,10 @@ namespace DevDude.AddressablesUploader
         [FormerlySerializedAs("bucketName")]
         public string bucket;
 
-        [Tooltip("Access key ID. The secret key is stored on this computer, not in this asset.")]
-        public string accessKey;
+        // Versions up to 2.0.0 kept the access key ID here. It now lives on each computer, like the
+        // secret key; MoveLegacyAccessKey moves it there and clears this field.
+        [SerializeField, HideInInspector, FormerlySerializedAs("accessKey")]
+        private string legacyAccessKey;
 
         [Tooltip("Signing region. Leave empty for us-east-1, or set it when your provider requires one.")]
         [FormerlySerializedAs("authenticationRegion")]
@@ -64,10 +67,12 @@ namespace DevDude.AddressablesUploader
         [Tooltip("Attempts per request before a file is reported as failed.")]
         public int maxAttempts = 3;
 
-        [Tooltip("Cache-Control for catalogs and .hash files.")]
+        [Tooltip("Cache-Control for catalogs, .hash files, and every file without a content hash in its name. " +
+                 "These can change under the same name, so a CDN must not keep them.")]
         public string catalogCacheControl = DefaultCatalogCacheControl;
 
-        [Tooltip("Cache-Control for bundles and other content.")]
+        [Tooltip("Cache-Control for bundles whose name ends with a content hash (Bundle Naming Mode: Append Hash). " +
+                 "Changed content gets a new name, so these can be cached forever.")]
         public string contentCacheControl = DefaultContentCacheControl;
 
         // CDN
@@ -85,6 +90,33 @@ namespace DevDude.AddressablesUploader
 
         public bool UsesArvanCdn => cdnProvider == CdnProvider.ArvanCloud;
 
+        /// <summary>Access key ID, stored on this computer (EditorPrefs), never in this asset.</summary>
+        public string AccessKey
+        {
+            get
+            {
+                MoveLegacyAccessKey();
+                return SecretStore.Get(this, SecretKind.S3AccessKey);
+            }
+        }
+
+        /// <summary>
+        /// Moves an access key ID saved by an older version from this asset to this computer, and clears it
+        /// from the asset. A key already entered on this computer wins. Save the asset afterwards so the
+        /// key stops being committed.
+        /// </summary>
+        public void MoveLegacyAccessKey()
+        {
+            if (string.IsNullOrEmpty(legacyAccessKey) || !SecretStore.CanStore(this))
+                return;
+
+            if (!SecretStore.Has(this, SecretKind.S3AccessKey))
+                SecretStore.Set(this, SecretKind.S3AccessKey, legacyAccessKey);
+
+            legacyAccessKey = null;
+            EditorUtility.SetDirty(this);
+        }
+
         /// <summary>
         /// Everything that must be fixed before the uploader can connect or upload, as short sentences.
         /// </summary>
@@ -101,8 +133,8 @@ namespace DevDude.AddressablesUploader
             if (string.IsNullOrWhiteSpace(bucket))
                 problems.Add("Bucket is empty.");
 
-            if (string.IsNullOrWhiteSpace(accessKey))
-                problems.Add("Access key is empty.");
+            if (string.IsNullOrWhiteSpace(AccessKey))
+                problems.Add("Access key ID is missing.");
 
             if (!SecretStore.Has(this, SecretKind.S3SecretKey))
                 problems.Add("Secret key is missing.");
@@ -135,7 +167,7 @@ namespace DevDude.AddressablesUploader
             {
                 Endpoint = endpoint,
                 Bucket = bucket,
-                AccessKey = accessKey,
+                AccessKey = AccessKey,
                 SecretKey = SecretStore.Get(this, SecretKind.S3SecretKey),
                 ForcePathStyle = forcePathStyle,
                 Region = region,

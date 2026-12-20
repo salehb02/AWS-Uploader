@@ -43,12 +43,18 @@ namespace DevDude.AddressablesUploader
 
         private static readonly Regex Md5Pattern = new("^[0-9a-f]{32}$", RegexOptions.CultureInvariant);
 
+        // Bundle Naming Mode "Append Hash": name_<content hash>.bundle
+        private static readonly Regex ContentHashedName = new("_[0-9a-f]{32}\\.", RegexOptions.CultureInvariant);
+
         private readonly UploadOptions _options;
         private readonly S3Client _client;
 
         private bool _disposed;
 
-        /// <summary>completedFiles, totalFiles</summary>
+        /// <summary>
+        /// completedFiles, totalFiles: files hashed by <see cref="CreatePlanAsync"/>, files uploaded by
+        /// <see cref="UploadAsync"/>. May be raised from a worker thread.
+        /// </summary>
         public event Action<int, int> ProgressChanged;
 
         /// <summary>Raised for every message the uploader logs. May be raised from a worker thread.</summary>
@@ -108,6 +114,16 @@ namespace DevDude.AddressablesUploader
                    Path.GetFileName(path).StartsWith("catalog", StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// Files whose name ends with a content hash (Bundle Naming Mode "Append Hash"). A new build gives
+        /// changed content a new name, so these can be cached forever. Every other file can change under
+        /// the same name.
+        /// </summary>
+        public static bool IsContentHashedFile(string path)
+        {
+            return !IsCatalogFile(path) && ContentHashedName.IsMatch(Path.GetFileName(path));
+        }
+
         public void Dispose()
         {
             if (_disposed)
@@ -162,7 +178,8 @@ namespace DevDude.AddressablesUploader
 
             Log(LogType.Log, $"Hashing local files in {_options.LocalFolder}...");
 
-            var localFiles = await FileHasher.ScanAsync(_options, cancellationToken);
+            var localFiles = await FileHasher.ScanAsync(_options, cancellationToken,
+                (hashed, total) => ProgressChanged?.Invoke(hashed, total));
 
             if (localFiles.Count == 0)
                 throw new InvalidOperationException("Local folder contains no uploadable files after filters.");
@@ -177,8 +194,10 @@ namespace DevDude.AddressablesUploader
         }
 
         /// <summary>
-        /// Runs a plan from <see cref="CreatePlanAsync"/> made with the same options. Content uploads first
-        /// and catalogs last, so players never get a catalog that references bundles not uploaded yet.
+        /// Runs a plan from <see cref="CreatePlanAsync"/> made with the same options. Bundles upload first,
+        /// then catalogs, then their .hash files. Players download a new catalog only when its hash
+        /// changes, so the hash must change last, once the catalog and its bundles are in place.
+        /// Each step starts only if the previous one fully succeeded.
         /// </summary>
         public async Task UploadAsync(UploadPlan plan, CancellationToken cancellationToken = default)
         {
@@ -196,11 +215,13 @@ namespace DevDude.AddressablesUploader
             Log(LogType.Log, plan.GetSummary());
 
             var content = plan.ToUpload.Where(path => !IsCatalogFile(path)).ToList();
-            var catalogs = plan.ToUpload.Where(IsCatalogFile).ToList();
+            var catalogs = plan.ToUpload.Where(path => IsCatalogFile(path) && !IsHashFile(path)).ToList();
+            var hashes = plan.ToUpload.Where(IsHashFile).ToList();
             var progress = new ProgressCounter(plan.ToUpload.Count);
 
             await UploadFilesAsync(content, plan, progress, cancellationToken);
             await UploadFilesAsync(catalogs, plan, progress, cancellationToken);
+            await UploadFilesAsync(hashes, plan, progress, cancellationToken);
 
             if (plan.DeletesRemoteOnly)
                 await DeleteRemoteFilesAsync(plan.RemoteOnly, cancellationToken);
@@ -347,7 +368,7 @@ namespace DevDude.AddressablesUploader
                 hashes.Sha256Hex,
                 hashes.Md5Base64,
                 GetContentType(localPath),
-                IsCatalogFile(localPath) ? _options.CatalogCacheControl : _options.ContentCacheControl,
+                IsContentHashedFile(localPath) ? _options.ContentCacheControl : _options.CatalogCacheControl,
                 _options.PublicRead,
                 cancellationToken);
 
@@ -463,6 +484,11 @@ namespace DevDude.AddressablesUploader
         private string RemoteKey(string file)
         {
             return RemotePrefix() + file;
+        }
+
+        private static bool IsHashFile(string path)
+        {
+            return string.Equals(Path.GetExtension(path), ".hash", StringComparison.OrdinalIgnoreCase);
         }
 
         private static string GetContentType(string filePath)

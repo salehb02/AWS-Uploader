@@ -46,10 +46,10 @@ namespace DevDude.AddressablesUploader
         /// <summary>Upload with a public-read ACL.</summary>
         public bool PublicRead;
 
-        /// <summary>Cache-Control for catalogs and .hash files.</summary>
+        /// <summary>Cache-Control for catalogs, .hash files and files without a content hash in their name.</summary>
         public string CatalogCacheControl = "no-cache";
 
-        /// <summary>Cache-Control for bundles and other content.</summary>
+        /// <summary>Cache-Control for files named with a content hash. See <see cref="S3Uploader.IsContentHashedFile"/>.</summary>
         public string ContentCacheControl = "public, max-age=31536000, immutable";
 
         public bool IgnoreHiddenFiles = true;

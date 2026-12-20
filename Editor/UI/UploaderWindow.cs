@@ -24,6 +24,7 @@ namespace DevDude.AddressablesUploader
         [SerializeField] private UploaderSettings _settings;
         [SerializeField] private string _version;
         [SerializeField] private string _platform;
+        [SerializeField] private string _profileId;
         [SerializeField] private bool _showLog;
 
         // Builds found in ServerData
@@ -32,6 +33,11 @@ namespace DevDude.AddressablesUploader
         [NonSerialized] private string _buildError;
         [NonSerialized] private string[] _versions = Array.Empty<string>();
         [NonSerialized] private string[] _platforms = Array.Empty<string>();
+
+        // Addressables profile check
+        [NonSerialized] private string _profileCheckKey;
+        [NonSerialized] private List<RemoteContentPath> _remotePaths = new();
+        [NonSerialized] private List<string> _loadPathProblems = new();
 
         // Comparison
         [NonSerialized] private UploadPlan _plan;
@@ -67,6 +73,20 @@ namespace DevDude.AddressablesUploader
             _settings == null ? null : $"{_settings.GetPlanFingerprint()}|{_version}|{_platform}";
 
         private bool IsPlanCurrent => _plan != null && _planFingerprint == CurrentFingerprint;
+
+        /// <summary>The selected Addressables profile, or the active one. Null without Addressables settings.</summary>
+        private string ProfileId
+        {
+            get
+            {
+                if (!AddressablesProfile.IsAvailable)
+                    return null;
+
+                return string.IsNullOrEmpty(AddressablesProfile.GetProfileName(_profileId))
+                    ? AddressablesProfile.ActiveProfileId
+                    : _profileId;
+            }
+        }
 
         [MenuItem("Tools/DevDude/Addressables Uploader")]
         public static void Open()
@@ -251,6 +271,8 @@ namespace DevDude.AddressablesUploader
         {
             using (UploaderGUI.Card("Build"))
             {
+                DrawProfile();
+
                 if (_buildError != null)
                 {
                     UploaderGUI.StatusRow(StatusKind.Error, _buildError);
@@ -300,8 +322,163 @@ namespace DevDude.AddressablesUploader
             }
         }
 
+        private void DrawProfile()
+        {
+            if (!AddressablesProfile.IsAvailable)
+                return;
+
+            var names = AddressablesProfile.GetProfileNames();
+
+            if (names.Length == 0)
+                return;
+
+            var activeName = AddressablesProfile.GetProfileName(AddressablesProfile.ActiveProfileId);
+            var index = Math.Max(0, Array.IndexOf(names, AddressablesProfile.GetProfileName(ProfileId)));
+            var labels = names.Select(name => name == activeName ? $"{name}  (active)" : name).ToArray();
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                var newIndex = EditorGUILayout.Popup("Profile", index, labels);
+
+                if (newIndex != index)
+                    _profileId = AddressablesProfile.GetProfileId(names[newIndex]);
+
+                var tooltip = "Deletes this profile's previous remote build in ServerData, then builds its " +
+                              $"Addressables content for {AddressablesBuildLocator.ActivePlatform}.";
+
+                if (GUILayout.Button(new GUIContent("Build Content", tooltip), EditorStyles.miniButton, GUILayout.Width(95)))
+                    RunOutsideGUI(ConfirmAndBuildContent);
+            }
+
+            RefreshProfileCheck();
+
+            // Without a builds folder there is no upload path to check against yet.
+            if (_buildsFolder != null)
+            {
+                if (_remotePaths.Count == 0)
+                {
+                    UploaderGUI.StatusRow(StatusKind.Info, "This profile has no remote groups, so it has nothing to upload.");
+                }
+                else if (_loadPathProblems.Count == 0)
+                {
+                    UploaderGUI.StatusRow(StatusKind.Ok, "The profile's load paths match the upload path.");
+                }
+                else
+                {
+                    foreach (var problem in _loadPathProblems.Take(3))
+                        UploaderGUI.StatusRow(StatusKind.Warning, problem);
+
+                    if (_loadPathProblems.Count > 3)
+                        EditorGUILayout.LabelField($"... and {_loadPathProblems.Count - 3} more", UploaderGUI.Hint);
+                }
+            }
+
+            EditorGUILayout.Space(4);
+        }
+
+        /// <summary>
+        /// Checks the profile's remote paths against the upload path. Cached until the profile, builds folder
+        /// or remote folder changes, or the window regains focus (groups may have changed elsewhere).
+        /// </summary>
+        private void RefreshProfileCheck()
+        {
+            var profileId = ProfileId;
+            var key = $"{profileId}|{_buildsFolder}|{(_settings != null ? _settings.remoteFolder : null)}";
+
+            if (key == _profileCheckKey)
+                return;
+
+            _profileCheckKey = key;
+
+            try
+            {
+                _remotePaths = AddressablesProfile.GetRemotePaths(profileId);
+                _loadPathProblems = _buildsFolder == null || _settings == null
+                    ? new List<string>()
+                    : AddressablesProfile.FindLoadPathProblems(_remotePaths, _buildsFolder, _settings.remoteFolder);
+            }
+            catch (Exception exception)
+            {
+                _remotePaths = new List<RemoteContentPath>();
+                _loadPathProblems = new List<string> { "Couldn't read the Addressables profile: " + exception.Message };
+            }
+        }
+
+        /// <summary>Asks for confirmation, then runs a clean content build. Runs outside OnGUI.</summary>
+        private void ConfirmAndBuildContent()
+        {
+            if (IsBusy || !AddressablesProfile.IsAvailable)
+                return;
+
+            var profileId = ProfileId;
+            var profileName = AddressablesProfile.GetProfileName(profileId);
+            var platform = AddressablesBuildLocator.ActivePlatform;
+            var paths = AddressablesProfile.GetRemotePaths(profileId);
+            var folders = AddressablesProfile.GetFoldersToClean(paths)
+                .Where(folder => Directory.Exists(folder) &&
+                                 Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Any())
+                .ToList();
+
+            var message = new StringBuilder()
+                .AppendLine($"Build Addressables content with profile '{profileName}' for {platform}.");
+
+            if (folders.Count > 0)
+            {
+                message.AppendLine()
+                    .AppendLine("The previous build is deleted first, so these folders hold only this build:")
+                    .AppendLine(string.Join("\n", folders.Select(AddressablesProfile.DisplayPath)));
+            }
+
+            if (!EditorUtility.DisplayDialog("Build Content", message.ToString(), "Build", "Cancel"))
+                return;
+
+            ClearPlan();
+            _resultMessage = null;
+            _filesToPurge = null;
+            AppendLog($"Building Addressables content ({profileName}, {platform})...");
+
+            try
+            {
+                if (!AddressablesProfile.BuildContent(profileId, folders, out var error))
+                {
+                    SetResult("Content build failed: " + error, MessageType.Error);
+                    return;
+                }
+
+                RefreshBuilds();
+                SelectBuild(paths);
+                SetResult($"Built content for {platform} with profile '{profileName}'. Compare with the bucket next.",
+                    MessageType.Info);
+            }
+            catch (Exception exception)
+            {
+                SetResult("Content build failed: " + exception.Message, MessageType.Error);
+                Debug.LogException(exception);
+            }
+        }
+
+        /// <summary>Selects the version and platform a build wrote to, when it is inside the builds folder.</summary>
+        private void SelectBuild(IEnumerable<RemoteContentPath> paths)
+        {
+            foreach (var path in paths)
+            {
+                if (!AddressablesBuildLocator.TryGetVersionAndPlatform(_buildsFolder, path.BuildPath, out var version, out var platform, out _) ||
+                    !_versions.Contains(version))
+                    continue;
+
+                _version = version;
+                RefreshPlatforms();
+
+                if (_platforms.Contains(platform))
+                    _platform = platform;
+
+                return;
+            }
+        }
+
         private void RefreshBuilds()
         {
+            _profileCheckKey = null;
             _buildFolderSetting = _settings != null ? _settings.buildFolder : null;
             _buildsFolder = null;
             _buildError = null;
@@ -524,6 +701,14 @@ namespace DevDude.AddressablesUploader
             {
                 // Comparing never purges the CDN, so it needs neither the purger nor its key.
                 using var uploader = CreateUploader(includeCdnPurger: false);
+
+                // Listing the bucket starts once every local file is hashed.
+                uploader.ProgressChanged += (hashed, total) =>
+                {
+                    _progress = (float)hashed / total;
+                    _progressText = hashed < total ? $"Hashing {hashed} / {total}" : "Listing remote files...";
+                };
+
                 var plan = await uploader.CreatePlanAsync(_cancellation.Token);
 
                 _plan = plan;
@@ -576,6 +761,15 @@ namespace DevDude.AddressablesUploader
             if (_settings.UsesArvanCdn)
                 message.AppendLine("Then purge the ArvanCloud CDN cache");
 
+            RefreshProfileCheck();
+
+            if (_loadPathProblems.Count > 0)
+            {
+                message.AppendLine()
+                    .AppendLine("Warning: the Addressables profile loads from a different path, so players " +
+                                "may not get these files. See the Build section.");
+            }
+
             var confirmLabel = plan.ToDelete.Count > 0 ? "Upload and Delete" : "Upload";
 
             if (EditorUtility.DisplayDialog("Upload Addressables", message.ToString(), confirmLabel, "Cancel"))
@@ -623,7 +817,7 @@ namespace DevDude.AddressablesUploader
             catch (Exception exception)
             {
                 SetResult("Upload failed: " + exception.Message +
-                          "\nCatalogs upload only after every bundle, so players keep the previous catalog. " +
+                          "\nCatalogs and .hash files upload only after every bundle, so players keep the previous catalog. " +
                           "Compare again to retry.", MessageType.Error);
                 Debug.LogException(exception);
             }

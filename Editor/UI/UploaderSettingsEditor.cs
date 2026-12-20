@@ -13,7 +13,6 @@ namespace DevDude.AddressablesUploader
     {
         private SerializedProperty _endpoint;
         private SerializedProperty _bucket;
-        private SerializedProperty _accessKey;
         private SerializedProperty _region;
         private SerializedProperty _forcePathStyle;
         private SerializedProperty _buildFolder;
@@ -37,9 +36,12 @@ namespace DevDude.AddressablesUploader
 
         private void OnEnable()
         {
+            // Before serializedObject reads the asset, so it never writes the old value back.
+            if (target is UploaderSettings settings)
+                settings.MoveLegacyAccessKey();
+
             _endpoint = Find(nameof(UploaderSettings.endpoint));
             _bucket = Find(nameof(UploaderSettings.bucket));
-            _accessKey = Find(nameof(UploaderSettings.accessKey));
             _region = Find(nameof(UploaderSettings.region));
             _forcePathStyle = Find(nameof(UploaderSettings.forcePathStyle));
             _buildFolder = Find(nameof(UploaderSettings.buildFolder));
@@ -89,7 +91,9 @@ namespace DevDude.AddressablesUploader
             {
                 Field(_endpoint);
                 Field(_bucket);
-                Field(_accessKey, "Access Key ID");
+                UploaderGUI.SecretField(Settings, SecretKind.S3AccessKey,
+                    new GUIContent("Access Key ID", "Stored on this computer (EditorPrefs), never in this asset."),
+                    masked: false);
                 UploaderGUI.SecretField(Settings, SecretKind.S3SecretKey,
                     new GUIContent("Secret Key", "Stored on this computer (EditorPrefs), never in this asset."));
 
@@ -259,6 +263,7 @@ namespace DevDude.AddressablesUploader
                 {
                     EditorGUILayout.LabelField(
                         "Files in the remote build folder that are not in the local build are deleted. " +
+                        "Players still running an older catalog may need them. " +
                         "You confirm before each upload.", UploaderGUI.Hint);
                 }
 
@@ -271,7 +276,7 @@ namespace DevDude.AddressablesUploader
                     EditorGUILayout.IntSlider(_maxAttempts, 1, 10, new GUIContent("Attempts per File", _maxAttempts.tooltip));
                     Field(_publicRead, "Public Read");
                     Field(_catalogCacheControl, "Catalog Cache-Control");
-                    Field(_contentCacheControl, "Bundle Cache-Control");
+                    Field(_contentCacheControl, "Hashed Bundle Cache-Control");
 
                     var isDefault =
                         _catalogCacheControl.stringValue == UploaderSettings.DefaultCatalogCacheControl &&

@@ -11,10 +11,50 @@ namespace DevDude.AddressablesUploader
     /// </summary>
     public static class AddressablesBuildLocator
     {
-        public static string ServerDataFolder =>
-            Path.GetFullPath(Path.Combine(Directory.GetParent(Application.dataPath).FullName, "ServerData"));
+        public static string ProjectFolder => Directory.GetParent(Application.dataPath).FullName;
+
+        public static string ServerDataFolder => Path.GetFullPath(Path.Combine(ProjectFolder, "ServerData"));
 
         public static string ActivePlatform => EditorUserBuildSettings.activeBuildTarget.ToString();
+
+        /// <summary>True when the path is strictly inside the folder. Both must be absolute.</summary>
+        public static bool IsInside(string path, string folder)
+        {
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(folder))
+                return false;
+
+            var root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+                       Path.DirectorySeparatorChar;
+
+            return Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Splits a folder inside the builds folder into its version and platform folder names, e.g.
+        /// &lt;builds&gt;/1.2.0/Android/Extra gives 1.2.0, Android and the relative path 1.2.0/Android/Extra.
+        /// False when the folder is not at least &lt;version&gt;/&lt;platform&gt; deep inside the builds folder.
+        /// </summary>
+        public static bool TryGetVersionAndPlatform(string buildsFolder, string folder,
+            out string version, out string platform, out string relativePath)
+        {
+            version = null;
+            platform = null;
+            relativePath = null;
+
+            if (!IsInside(folder, buildsFolder))
+                return false;
+
+            var parts = Path.GetRelativePath(Path.GetFullPath(buildsFolder), Path.GetFullPath(folder))
+                .Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+
+            if (parts.Length < 2)
+                return false;
+
+            version = parts[0];
+            platform = parts[1];
+            relativePath = string.Join("/", parts);
+            return true;
+        }
 
         /// <summary>Resolves ServerData/&lt;buildFolder&gt;, the folder that holds version folders.</summary>
         public static bool TryGetBuildsFolder(string buildFolder, out string root, out string error)
@@ -31,7 +71,7 @@ namespace DevDude.AddressablesUploader
             var serverData = ServerDataFolder;
             var candidate = Path.GetFullPath(Path.Combine(serverData, buildFolder));
 
-            if (!candidate.StartsWith(serverData + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (!IsInside(candidate, serverData))
             {
                 error = "Build folder must be inside the project's ServerData folder.";
                 return false;

@@ -96,12 +96,12 @@ namespace DevDude.AddressablesUploader
             return clicked;
         }
 
-        /// <summary>Password field backed by <see cref="SecretStore"/>, with a Clear button.</summary>
-        public static void SecretField(UploaderSettings settings, SecretKind kind, GUIContent label)
+        /// <summary>Field backed by <see cref="SecretStore"/>, with a Clear button. Masked unless <paramref name="masked"/> is false.</summary>
+        public static void SecretField(UploaderSettings settings, SecretKind kind, GUIContent label, bool masked = true)
         {
             if (!SecretStore.CanStore(settings))
             {
-                StatusRow(StatusKind.Warning, $"Save this asset before entering the {label.text.ToLowerInvariant()}.");
+                StatusRow(StatusKind.Warning, $"Save this asset before entering the {label.text}.");
                 return;
             }
 
@@ -110,7 +110,9 @@ namespace DevDude.AddressablesUploader
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUI.BeginChangeCheck();
-                var value = EditorGUILayout.PasswordField(label, current);
+                var value = masked
+                    ? EditorGUILayout.PasswordField(label, current)
+                    : EditorGUILayout.TextField(label, current);
 
                 if (EditorGUI.EndChangeCheck())
                     SecretStore.Set(settings, kind, value);

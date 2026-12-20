@@ -5,12 +5,13 @@ namespace DevDude.AddressablesUploader
     public enum SecretKind
     {
         S3SecretKey,
-        ArvanApiKey
+        ArvanApiKey,
+        S3AccessKey
     }
 
     /// <summary>
-    /// Stores secrets in EditorPrefs, per settings asset, so they stay on this machine and never enter
-    /// the asset or version control.
+    /// Stores credentials in EditorPrefs, per settings asset, so they stay on this machine and never enter
+    /// the asset or version control. Each teammate can use their own keys.
     /// </summary>
     public static class SecretStore
     {
