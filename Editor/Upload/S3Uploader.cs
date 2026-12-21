@@ -48,6 +48,7 @@ namespace DevDude.AddressablesUploader
 
         private readonly UploadOptions _options;
         private readonly S3Client _client;
+        private readonly Func<string, string> _cacheControlFor;
 
         private bool _disposed;
 
@@ -67,6 +68,9 @@ namespace DevDude.AddressablesUploader
             try
             {
                 ValidateOptions();
+
+                _cacheControlFor = CacheControlRules.CreateResolver(
+                    options.CacheControlOverrides, options.CatalogCacheControl, options.ContentCacheControl);
 
                 _client = new S3Client(new S3ClientOptions
                 {
@@ -122,6 +126,12 @@ namespace DevDude.AddressablesUploader
         public static bool IsContentHashedFile(string path)
         {
             return !IsCatalogFile(path) && ContentHashedName.IsMatch(Path.GetFileName(path));
+        }
+
+        /// <summary>The Cache-Control a file is uploaded with: its first matching override, otherwise the default.</summary>
+        public string GetCacheControl(string path)
+        {
+            return _cacheControlFor(path);
         }
 
         public void Dispose()
@@ -368,7 +378,7 @@ namespace DevDude.AddressablesUploader
                 hashes.Sha256Hex,
                 hashes.Md5Base64,
                 GetContentType(localPath),
-                IsContentHashedFile(localPath) ? _options.ContentCacheControl : _options.CatalogCacheControl,
+                _cacheControlFor(localPath),
                 _options.PublicRead,
                 cancellationToken);
 

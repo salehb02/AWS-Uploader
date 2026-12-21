@@ -50,6 +50,7 @@ namespace DevDude.AddressablesUploader
         // Comparison
         [NonSerialized] private UploadPlan _plan;
         [NonSerialized] private string _planFingerprint;
+        [NonSerialized] private Dictionary<string, string> _planCacheControls = new();
 
         // Last result
         [NonSerialized] private string _resultMessage;
@@ -667,7 +668,7 @@ namespace DevDude.AddressablesUploader
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    GUILayout.Label(row.File, GUILayout.MinWidth(50));
+                    GUILayout.Label(new GUIContent(row.File, DescribeCacheControl(row)), GUILayout.MinWidth(50));
                     GUILayout.FlexibleSpace();
 
                     GUI.contentColor = row.Action switch
@@ -703,6 +704,17 @@ namespace DevDude.AddressablesUploader
                 .Concat(plan.ToDelete.Select(file => (file, FileAction.Delete)))
                 .Concat(kept.Select(file => (file, FileAction.Keep)))
                 .ToList();
+        }
+
+        /// <summary>Tooltip for a file to upload: the Cache-Control it is uploaded with.</summary>
+        private string DescribeCacheControl((string File, FileAction Action) row)
+        {
+            if (row.Action != FileAction.Upload || !_planCacheControls.TryGetValue(row.File, out var cacheControl))
+                return null;
+
+            return string.IsNullOrWhiteSpace(cacheControl)
+                ? "Cache-Control: none (the CDN's default)"
+                : "Cache-Control: " + cacheControl;
         }
 
         private string RemoteSize(string file)
@@ -754,6 +766,9 @@ namespace DevDude.AddressablesUploader
 
             var fingerprint = CurrentFingerprint;
 
+            // Read with the fingerprint, so the values shown match what an upload of this plan sends.
+            var cacheControlFor = _settings.CreateCacheControlResolver();
+
             try
             {
                 // Comparing never purges the CDN, so it needs neither the purger nor its key.
@@ -770,6 +785,7 @@ namespace DevDude.AddressablesUploader
 
                 _plan = plan;
                 _planFingerprint = fingerprint;
+                _planCacheControls = plan.ToUpload.ToDictionary(file => file, cacheControlFor, StringComparer.Ordinal);
                 _listScroll = Vector2.zero;
 
                 AppendLog(plan.HasChanges

@@ -33,7 +33,7 @@ https://github.com/salehb02/AWS-Uploader.git#2.0.0
      key. **Advanced** holds the region and path-style option. Select **Test Connection** to check.
    - **Folders**: **Browse** to the folder inside `ServerData` that holds your version folders.
      The Inspector shows the versions it found and where files will be uploaded.
-   - **Upload** and **CDN**: the defaults suit versioned Addressables builds.
+   - **Upload**, **Cache-Control** and **CDN**: the defaults suit versioned Addressables builds.
 
 ### Secrets
 
@@ -64,8 +64,9 @@ Inspector says when one is in use. CI machines need nothing stored.
 | Skip Unchanged Files | Turn off for one upload to replace every file, e.g. after fixing metadata |
 | Delete Remote-Only Files | Delete files in the remote build folder that are not in the local build |
 | Public Read (Advanced) | Only when the bucket or CDN requires public-read objects |
-| Catalog Cache-Control (Advanced) | `no-cache`. For catalogs, `.hash` files and every file without a content hash in its name |
-| Hashed Bundle Cache-Control (Advanced) | `public, max-age=31536000, immutable`. Only for bundles named `<name>_<32-character hash>.bundle` (Bundle Naming Mode **Append Hash**) |
+| Catalog Cache-Control | `no-cache`. For catalogs, `.hash` files and every file without a content hash in its name |
+| Hashed Bundle Cache-Control | `public, max-age=31536000, immutable`. Only for bundles named `<name>_<32-character hash>.bundle` (Bundle Naming Mode **Append Hash**) |
+| Cache-Control overrides | Cache-Control for specific files instead of the two above. See [Cache-Control overrides](#cache-control-overrides) |
 
 ## Upload a build
 
@@ -113,7 +114,7 @@ Cache-Control. Set the remote groups' **Bundle Naming Mode** to **Append Hash** 
 long caching for bundles.
 
 With **Delete Remote-Only Files** on, remote files in the build's folder that are missing locally
-are deleted in batches of 1000. With it off, the window says how many are kept.
+are deleted in batches of 1000. With it off, the window lists them as kept.
 
 Upgrading from 1.x: the old `.upload-manifest.json` appears as a remote-only file. Delete it, or let
 one upload with **Delete Remote-Only Files** on remove it.
@@ -125,6 +126,27 @@ Upgrading from 2.0.0:
   teammates then enter their own access key ID once.
 - Files already in the bucket keep their Cache-Control until uploaded again. To apply the new rule
   to bundles without a content hash, turn off **Skip Unchanged Files** for one upload.
+
+### Cache-Control overrides
+
+In the settings Inspector, **Cache-Control** holds the two defaults (**Catalog Cache-Control** and
+**Hashed Bundle Cache-Control**) and a list of overrides. Each override is a file and the
+Cache-Control it gets instead of the default:
+
+- **File** is a file name; `*` matches any text and case is ignored, e.g. `settings.json`, `*.json`
+  or `ui_main_*.bundle`. Folders are ignored: the name matches in any folder.
+- The first matching row wins; drag rows to reorder them. Files no row matches get the defaults.
+- An empty Cache-Control sends no header, so the CDN's default applies.
+- **Add From Build...** lists the files of your latest build. Picking one adds a row for it, starting
+  with the Cache-Control it gets today. A content hash or a catalog version in the name becomes `*`
+  (`ui_main_<hash>.bundle` gives `ui_main_*.bundle`), so the row still matches after the next build.
+- A row that gives catalogs or `.hash` files a long cache shows a warning: players would keep the
+  old catalog and miss new content.
+
+After comparing, hover a file in the window's list to see the Cache-Control it will be uploaded
+with. Changing a default or an override after comparing asks you to compare again. Uploads from CI
+use the same settings. Files already in the bucket keep their old Cache-Control until uploaded
+again; turn off **Skip Unchanged Files** for one upload to apply a change to them.
 
 ### Required permissions
 

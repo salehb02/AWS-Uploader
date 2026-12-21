@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using DevDude.AddressablesUploader.Cdn;
 using UnityEditor;
+using UnityEditorInternal;
 using UnityEngine;
 
 namespace DevDude.AddressablesUploader
@@ -24,9 +26,12 @@ namespace DevDude.AddressablesUploader
         private SerializedProperty _maxAttempts;
         private SerializedProperty _catalogCacheControl;
         private SerializedProperty _contentCacheControl;
+        private SerializedProperty _cacheControlOverrides;
         private SerializedProperty _cdnProvider;
         private SerializedProperty _cdnDomain;
         private SerializedProperty _arvanApiUrl;
+
+        private ReorderableList _overridesList;
 
         private bool _testing;
         private string _testMessage;
@@ -53,9 +58,22 @@ namespace DevDude.AddressablesUploader
             _maxAttempts = Find(nameof(UploaderSettings.maxAttempts));
             _catalogCacheControl = Find(nameof(UploaderSettings.catalogCacheControl));
             _contentCacheControl = Find(nameof(UploaderSettings.contentCacheControl));
+            _cacheControlOverrides = Find(nameof(UploaderSettings.cacheControlOverrides));
             _cdnProvider = Find(nameof(UploaderSettings.cdnProvider));
             _cdnDomain = Find(nameof(UploaderSettings.cdnDomain));
             _arvanApiUrl = Find(nameof(UploaderSettings.arvanApiUrl));
+
+            _overridesList = new ReorderableList(serializedObject, _cacheControlOverrides, true, true, true, true)
+            {
+                drawHeaderCallback = DrawOverridesHeader,
+                drawElementCallback = (rect, index, active, focused) => DrawOverride(rect, index),
+                elementHeightCallback = GetOverrideHeight,
+                onAddCallback = list =>
+                {
+                    InsertOverride("", UploaderSettings.DefaultCatalogCacheControl);
+                    list.index = _cacheControlOverrides.arraySize - 1;
+                }
+            };
         }
 
         private SerializedProperty Find(string name)
@@ -80,6 +98,7 @@ namespace DevDude.AddressablesUploader
             DrawStorage();
             DrawFolders();
             DrawUpload();
+            DrawCacheControl();
             DrawCdn();
 
             serializedObject.ApplyModifiedProperties();
@@ -275,27 +294,201 @@ namespace DevDude.AddressablesUploader
                     EditorGUILayout.IntSlider(_parallelUploads, 1, 16, new GUIContent("Parallel Uploads", _parallelUploads.tooltip));
                     EditorGUILayout.IntSlider(_maxAttempts, 1, 10, new GUIContent("Attempts per File", _maxAttempts.tooltip));
                     Field(_publicRead, "Public Read");
-                    Field(_catalogCacheControl, "Catalog Cache-Control");
-                    Field(_contentCacheControl, "Hashed Bundle Cache-Control");
-
-                    var isDefault =
-                        _catalogCacheControl.stringValue == UploaderSettings.DefaultCatalogCacheControl &&
-                        _contentCacheControl.stringValue == UploaderSettings.DefaultContentCacheControl;
-
-                    using (new EditorGUILayout.HorizontalScope())
-                    using (new EditorGUI.DisabledScope(isDefault))
-                    {
-                        GUILayout.FlexibleSpace();
-
-                        if (GUILayout.Button("Reset Cache-Control", EditorStyles.miniButton))
-                        {
-                            _catalogCacheControl.stringValue = UploaderSettings.DefaultCatalogCacheControl;
-                            _contentCacheControl.stringValue = UploaderSettings.DefaultContentCacheControl;
-                            GUI.FocusControl(null);
-                        }
-                    }
                 }
             }
+        }
+
+        private void DrawCacheControl()
+        {
+            using (UploaderGUI.Card("Cache-Control"))
+            {
+                Field(_catalogCacheControl, "Catalog Cache-Control");
+                Field(_contentCacheControl, "Hashed Bundle Cache-Control");
+
+                var isDefault =
+                    _catalogCacheControl.stringValue == UploaderSettings.DefaultCatalogCacheControl &&
+                    _contentCacheControl.stringValue == UploaderSettings.DefaultContentCacheControl;
+
+                using (new EditorGUILayout.HorizontalScope())
+                using (new EditorGUI.DisabledScope(isDefault))
+                {
+                    GUILayout.FlexibleSpace();
+
+                    if (GUILayout.Button("Reset Defaults", EditorStyles.miniButton))
+                    {
+                        _catalogCacheControl.stringValue = UploaderSettings.DefaultCatalogCacheControl;
+                        _contentCacheControl.stringValue = UploaderSettings.DefaultContentCacheControl;
+                        GUI.FocusControl(null);
+                    }
+                }
+
+                EditorGUILayout.Space(4);
+                EditorGUILayout.LabelField(
+                    "Overrides give specific files their own Cache-Control instead of the defaults above. " +
+                    "Use * for any text, e.g. *.json or ui_main_*.bundle. The first match wins.", UploaderGUI.Hint);
+
+                _overridesList.DoLayoutList();
+
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.FlexibleSpace();
+
+                    if (GUILayout.Button(new GUIContent("Add From Build...", "Pick a file from your latest build."),
+                            EditorStyles.miniButton))
+                        ShowAddFromBuildMenu();
+                }
+
+                EditorGUILayout.LabelField(
+                    "Files already in the bucket keep their old Cache-Control until uploaded again. To apply a " +
+                    "change now, turn off Skip Unchanged Files for one upload.", UploaderGUI.Hint);
+            }
+        }
+
+        private void DrawOverridesHeader(Rect rect)
+        {
+            // Rows start after the drag handle, so the header columns do too.
+            rect.xMin += 14;
+            var (file, cacheControl) = SplitColumns(rect);
+            EditorGUI.LabelField(file, "File");
+            EditorGUI.LabelField(cacheControl, "Cache-Control");
+        }
+
+        private void DrawOverride(Rect rect, int index)
+        {
+            var element = _cacheControlOverrides.GetArrayElementAtIndex(index);
+            var file = element.FindPropertyRelative(nameof(CacheControlOverride.file));
+            var cacheControl = element.FindPropertyRelative(nameof(CacheControlOverride.cacheControl));
+
+            var line = new Rect(rect.x, rect.y + 2, rect.width, EditorGUIUtility.singleLineHeight);
+            var (fileRect, valueRect) = SplitColumns(line);
+
+            EditorGUI.PropertyField(fileRect, file, GUIContent.none);
+            EditorGUI.PropertyField(valueRect, cacheControl, GUIContent.none);
+
+            if (!HasCatalogWarning(index))
+                return;
+
+            var warning = new Rect(rect.x, line.yMax + 2, rect.width, EditorGUIUtility.singleLineHeight);
+            EditorGUI.LabelField(warning, new GUIContent(
+                " Matches catalogs or .hash files: with a long cache, players may not get new content.",
+                UploaderGUI.StatusIcon(StatusKind.Warning).image), EditorStyles.miniLabel);
+        }
+
+        private float GetOverrideHeight(int index)
+        {
+            var line = EditorGUIUtility.singleLineHeight;
+            return line + 6 + (HasCatalogWarning(index) ? line + 2 : 0);
+        }
+
+        private bool HasCatalogWarning(int index)
+        {
+            var element = _cacheControlOverrides.GetArrayElementAtIndex(index);
+
+            return CacheControlRules.MatchesCatalogs(element.FindPropertyRelative(nameof(CacheControlOverride.file)).stringValue) &&
+                   CacheControlRules.IsLongCache(element.FindPropertyRelative(nameof(CacheControlOverride.cacheControl)).stringValue);
+        }
+
+        private static (Rect File, Rect CacheControl) SplitColumns(Rect rect)
+        {
+            const float gap = 4;
+            var fileWidth = (rect.width - gap) * 0.45f;
+
+            return (new Rect(rect.x, rect.y, fileWidth, rect.height),
+                new Rect(rect.x + fileWidth + gap, rect.y, rect.width - fileWidth - gap, rect.height));
+        }
+
+        /// <summary>Adds a row at the end. The caller updates and applies serializedObject.</summary>
+        private void InsertOverride(string file, string cacheControl)
+        {
+            var index = _cacheControlOverrides.arraySize;
+            _cacheControlOverrides.InsertArrayElementAtIndex(index);
+
+            var element = _cacheControlOverrides.GetArrayElementAtIndex(index);
+            element.FindPropertyRelative(nameof(CacheControlOverride.file)).stringValue = file;
+            element.FindPropertyRelative(nameof(CacheControlOverride.cacheControl)).stringValue = cacheControl;
+        }
+
+        /// <summary>
+        /// A menu of the files in the latest build. A picked file is added as a pattern whose content hash or
+        /// catalog version is *, starting with the Cache-Control it gets today.
+        /// </summary>
+        private void ShowAddFromBuildMenu()
+        {
+            var menu = new GenericMenu();
+
+            if (!TryGetLatestBuild(out var folder, out var version, out var platform))
+            {
+                menu.AddDisabledItem(new GUIContent("No build found. Check Build Folder, or build Addressables first."));
+                menu.ShowAsContext();
+                return;
+            }
+
+            var ignored = new UploadOptions();
+            var existing = new HashSet<string>(Settings.cacheControlOverrides
+                .Where(rule => rule != null && !string.IsNullOrWhiteSpace(rule.file))
+                .Select(rule => rule.file.Trim()), StringComparer.OrdinalIgnoreCase);
+
+            var files = Directory.GetFiles(folder, "*", SearchOption.AllDirectories)
+                .Select(Path.GetFileName)
+                .Where(name => !name.StartsWith(".", StringComparison.Ordinal) &&
+                               !ignored.IgnoredFiles.Contains(name, StringComparer.OrdinalIgnoreCase) &&
+                               !ignored.IgnoredExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase))
+                .GroupBy(CacheControlRules.ToPattern, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(same => same.Key, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            // Menu paths treat '/' as a submenu, so the build is named without one.
+            menu.AddDisabledItem(new GUIContent($"Files in {version}, {platform}"));
+            menu.AddSeparator("");
+
+            foreach (var same in files)
+            {
+                var pattern = same.Key;
+                var value = CacheControlRules.GetDefault(same.First(), Settings.catalogCacheControl, Settings.contentCacheControl);
+
+                if (existing.Contains(pattern))
+                    menu.AddDisabledItem(new GUIContent(pattern), true);
+                else
+                    menu.AddItem(new GUIContent(pattern), false, () => AddOverrideFromMenu(pattern, value));
+            }
+
+            if (files.Count == 0)
+                menu.AddDisabledItem(new GUIContent("No files"));
+
+            menu.ShowAsContext();
+        }
+
+        private void AddOverrideFromMenu(string file, string cacheControl)
+        {
+            // The inspector may have been closed while the menu was open.
+            if (this == null || target == null)
+                return;
+
+            serializedObject.Update();
+            InsertOverride(file, cacheControl);
+            serializedObject.ApplyModifiedProperties();
+            _overridesList.index = _cacheControlOverrides.arraySize - 1;
+            Repaint();
+        }
+
+        /// <summary>The newest version's folder for the active platform, or its first platform.</summary>
+        private bool TryGetLatestBuild(out string folder, out string version, out string platform)
+        {
+            folder = null;
+            version = null;
+            platform = null;
+
+            if (!AddressablesBuildLocator.TryGetBuildsFolder(Settings.buildFolder, out var builds, out _))
+                return false;
+
+            version = AddressablesBuildLocator.GetVersions(builds).FirstOrDefault();
+            platform = version == null ? null : AddressablesBuildLocator.GetPlatforms(builds, version).FirstOrDefault();
+
+            if (platform == null)
+                return false;
+
+            folder = Path.Combine(builds, version, platform);
+            return true;
         }
 
         private void DrawCdn()

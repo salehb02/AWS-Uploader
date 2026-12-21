@@ -52,6 +52,12 @@ namespace DevDude.AddressablesUploader
         /// <summary>Cache-Control for files named with a content hash. See <see cref="S3Uploader.IsContentHashedFile"/>.</summary>
         public string ContentCacheControl = "public, max-age=31536000, immutable";
 
+        /// <summary>
+        /// Per-file Cache-Control that replaces the two defaults above for matching file names. The first
+        /// match wins. See <see cref="CacheControlRules"/>.
+        /// </summary>
+        public List<CacheControlOverride> CacheControlOverrides = new();
+
         public bool IgnoreHiddenFiles = true;
 
         public readonly List<string> IgnoredExtensions = new() { ".meta", ".DS_Store", ".tmp" };

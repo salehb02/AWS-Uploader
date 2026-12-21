@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using DevDude.AddressablesUploader.Cdn;
 using UnityEditor;
 using UnityEngine;
@@ -74,6 +75,9 @@ namespace DevDude.AddressablesUploader
         [Tooltip("Cache-Control for bundles whose name ends with a content hash (Bundle Naming Mode: Append Hash). " +
                  "Changed content gets a new name, so these can be cached forever.")]
         public string contentCacheControl = DefaultContentCacheControl;
+
+        [Tooltip("Cache-Control for specific files, instead of the two defaults above. The first match wins.")]
+        public List<CacheControlOverride> cacheControlOverrides = new();
 
         // CDN
 
@@ -181,6 +185,10 @@ namespace DevDude.AddressablesUploader
                 PublicRead = publicRead,
                 CatalogCacheControl = catalogCacheControl,
                 ContentCacheControl = contentCacheControl,
+                CacheControlOverrides = cacheControlOverrides
+                    .Where(rule => rule != null)
+                    .Select(rule => new CacheControlOverride(rule.file, rule.cacheControl))
+                    .ToList(),
                 CdnPurger = includeCdnPurger ? CreateCdnPurger() : null
             };
         }
@@ -190,7 +198,19 @@ namespace DevDude.AddressablesUploader
         /// </summary>
         public string GetPlanFingerprint()
         {
-            return string.Join("|", endpoint, bucket, remoteFolder, buildFolder, skipUnchangedFiles, deleteRemoteOnlyFiles);
+            // Cache-Control is included because the window shows each file's value after comparing.
+            var overrides = string.Join("\n", cacheControlOverrides
+                .Where(rule => rule != null)
+                .Select(rule => rule.file + "\t" + rule.cacheControl));
+
+            return string.Join("|", endpoint, bucket, remoteFolder, buildFolder, skipUnchangedFiles, deleteRemoteOnlyFiles,
+                catalogCacheControl, contentCacheControl, overrides);
+        }
+
+        /// <summary>Gives each file's Cache-Control with the current values. See <see cref="CacheControlRules"/>.</summary>
+        public Func<string, string> CreateCacheControlResolver()
+        {
+            return CacheControlRules.CreateResolver(cacheControlOverrides, catalogCacheControl, contentCacheControl);
         }
 
         private ICdnPurger CreateCdnPurger()
