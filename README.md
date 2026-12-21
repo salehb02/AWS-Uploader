@@ -21,7 +21,7 @@ so the package cannot conflict with another copy of the AWS SDK in your project.
 In Unity, open **Window > Package Manager**, select **+ > Add package from git URL**, and enter:
 
 ```text
-https://github.com/salehb02/AWS-Uploader.git#2.0.0
+https://github.com/salehb02/AWS-Uploader.git#3.0.0
 ```
 
 ## Setup (once per project)

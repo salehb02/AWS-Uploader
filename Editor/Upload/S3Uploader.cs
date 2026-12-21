@@ -36,7 +36,7 @@ namespace DevDude.AddressablesUploader
     /// </summary>
     public class S3Uploader : IDisposable
     {
-        public static readonly Version Version = new Version(2, 0, 0);
+        public static readonly Version Version = new Version(3, 0, 0);
 
         private const int MaxKeysPerDelete = 1000;
         private const string LogPrefix = "[Addressables Uploader] ";
