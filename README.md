@@ -116,17 +116,6 @@ long caching for bundles.
 With **Delete Remote-Only Files** on, remote files in the build's folder that are missing locally
 are deleted in batches of 1000. With it off, the window lists them as kept.
 
-Upgrading from 1.x: the old `.upload-manifest.json` appears as a remote-only file. Delete it, or let
-one upload with **Delete Remote-Only Files** on remove it.
-
-Upgrading from 2.0.0:
-
-- The access key ID moves from the settings asset to this computer the first time the settings or
-  the uploader window are opened. Save and commit the asset so the key leaves version control;
-  teammates then enter their own access key ID once.
-- Files already in the bucket keep their Cache-Control until uploaded again. To apply the new rule
-  to bundles without a content hash, turn off **Skip Unchanged Files** for one upload.
-
 ### Cache-Control overrides
 
 In the settings Inspector, **Cache-Control** holds the two defaults (**Catalog Cache-Control** and
@@ -221,6 +210,28 @@ using var uploader = new S3Uploader(options);
 var plan = await uploader.CreatePlanAsync();   // review plan.ToUpload / plan.ToDelete
 await uploader.UploadAsync(plan);
 ```
+
+## Upgrading
+
+### From 2.0.0 to 3.0.0
+
+- The access key ID moves from the settings asset to this computer the first time the settings or
+  the uploader window are opened. Save and commit the asset so the key leaves version control;
+  teammates then enter their own access key ID once.
+- Code: `UploaderSettings.accessKey` is gone. Read `UploaderSettings.AccessKey` instead, which comes
+  from this computer or `ADDRESSABLES_UPLOAD_ACCESS_KEY`. `UploadOptions.AccessKey` is unchanged.
+- The `ADDRESSABLES_UPLOAD_*` environment variables now override the keys stored on a computer,
+  in the editor too.
+- **Catalog Cache-Control** and **Hashed Bundle Cache-Control** moved from **Upload > Advanced** to
+  the new **Cache-Control** section. Their values are kept.
+- Only bundles with a content hash in their name get the long Cache-Control now; other files get the
+  catalog value. Files already in the bucket keep their Cache-Control until uploaded again. To apply
+  the new rule to them, turn off **Skip Unchanged Files** for one upload.
+
+### From 1.x
+
+The old `.upload-manifest.json` appears as a remote-only file. Delete it, or let one upload with
+**Delete Remote-Only Files** on remove it.
 
 ## Troubleshooting
 
