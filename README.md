@@ -76,14 +76,15 @@ Inspector says when one is in use. CI machines need nothing stored.
    `addressables_content_state.bin`, which content updates need, and builds for the active platform.
 3. The latest version and your active platform are selected; change them in **Build** if needed.
 4. Select **Compare with Bucket**. The window lists each file to upload (new, changed) or delete,
-   with sizes. Nothing changes yet.
+   and the remote files not in this build that it keeps, with sizes. Nothing changes yet.
 5. Select **Upload** and confirm. What you reviewed is exactly what runs: if a file, the settings
    or the selected build changed since comparing, the window asks you to compare again.
 
 ### Profile check
 
-With Addressables installed, the **Build** section checks the selected profile against the upload
-path. A remote group that builds to `ServerData/<build folder>/1.2.0/Android` uploads to
+With Addressables installed, the **Build** section lists the URLs the selected profile loads remote
+content from (hover one for the groups using it) and checks them against the upload path. A remote
+group that builds to `ServerData/<build folder>/1.2.0/Android` uploads to
 `<remote folder>/1.2.0/Android`, so its load path must end with that, for example
 `https://cdn.example.com/<remote folder>/1.2.0/Android`. The window warns when a remote group or the
 remote catalog loads from somewhere else, or builds outside the build folder, and the upload

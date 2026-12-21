@@ -20,6 +20,14 @@ namespace DevDude.AddressablesUploader
         private const string SettingsPrefKey = "AWSUploader.Settings";
         private const int MaxLogLength = 30000;
         private const int MaxListedFiles = 300;
+        private const int MaxListedLoadPaths = 5;
+
+        private enum FileAction
+        {
+            Upload,
+            Delete,
+            Keep
+        }
 
         [SerializeField] private UploaderSettings _settings;
         [SerializeField] private string _version;
@@ -373,7 +381,31 @@ namespace DevDude.AddressablesUploader
                 }
             }
 
+            DrawLoadPaths();
             EditorGUILayout.Space(4);
+        }
+
+        /// <summary>Where the game loads the profile's remote content from. Hover a URL for the groups using it.</summary>
+        private void DrawLoadPaths()
+        {
+            var loadPaths = _remotePaths
+                .GroupBy(path => path.LoadPath)
+                .Select(same => new GUIContent(same.Key, string.Join("\n", same.Select(path => path.Owner))))
+                .ToList();
+
+            if (loadPaths.Count == 0)
+                return;
+
+            EditorGUILayout.LabelField($"Loads from ({AddressablesBuildLocator.ActivePlatform}):", UploaderGUI.Hint);
+
+            using (new EditorGUI.IndentLevelScope())
+            {
+                foreach (var loadPath in loadPaths.Take(MaxListedLoadPaths))
+                    EditorGUILayout.LabelField(loadPath, UploaderGUI.Hint);
+
+                if (loadPaths.Count > MaxListedLoadPaths)
+                    EditorGUILayout.LabelField($"... and {loadPaths.Count - MaxListedLoadPaths} more", UploaderGUI.Hint);
+            }
         }
 
         /// <summary>
@@ -586,14 +618,15 @@ namespace DevDude.AddressablesUploader
 
                 summary += $", {_plan.Unchanged.Count} unchanged";
                 EditorGUILayout.LabelField(summary, EditorStyles.boldLabel);
-
-                DrawChangeList();
             }
+
+            DrawFileList();
 
             if (!_plan.DeletesRemoteOnly && _plan.RemoteOnly.Count > 0)
             {
                 EditorGUILayout.LabelField(
-                    $"{_plan.RemoteOnly.Count} remote file(s) are not in this build and will be kept.", UploaderGUI.Hint);
+                    $"{_plan.RemoteOnly.Count} remote file(s) not in this build are kept. Players on an older catalog " +
+                    "may need them. To delete them, turn on Delete Remote-Only Files and compare again.", UploaderGUI.Hint);
             }
 
             EditorGUILayout.Space(4);
@@ -615,12 +648,13 @@ namespace DevDude.AddressablesUploader
             }
         }
 
-        private void DrawChangeList()
+        /// <summary>Files to upload, files to delete, and remote-only files that are kept.</summary>
+        private void DrawFileList()
         {
-            var rows = _plan.ToUpload
-                .Select(file => (File: file, Add: true))
-                .Concat(_plan.ToDelete.Select(file => (File: file, Add: false)))
-                .ToList();
+            var rows = GetFileRows(_plan);
+
+            if (rows.Count == 0)
+                return;
 
             var rowHeight = EditorGUIUtility.singleLineHeight + 2;
             var height = Mathf.Clamp(Math.Min(rows.Count, MaxListedFiles) * rowHeight + 8, 30, 200);
@@ -636,8 +670,21 @@ namespace DevDude.AddressablesUploader
                     GUILayout.Label(row.File, GUILayout.MinWidth(50));
                     GUILayout.FlexibleSpace();
 
-                    GUI.contentColor = row.Add ? UploaderGUI.AddColor : UploaderGUI.DeleteColor;
-                    GUILayout.Label(row.Add ? DescribeUpload(row.File) : "delete", EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
+                    GUI.contentColor = row.Action switch
+                    {
+                        FileAction.Upload => UploaderGUI.AddColor,
+                        FileAction.Delete => UploaderGUI.DeleteColor,
+                        _ => previousColor
+                    };
+
+                    var label = row.Action switch
+                    {
+                        FileAction.Upload => DescribeUpload(row.File),
+                        FileAction.Delete => $"delete  {RemoteSize(row.File)}",
+                        _ => $"kept  {RemoteSize(row.File)}"
+                    };
+
+                    GUILayout.Label(label, EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
                     GUI.contentColor = previousColor;
                 }
             }
@@ -646,6 +693,21 @@ namespace DevDude.AddressablesUploader
                 EditorGUILayout.LabelField($"... and {rows.Count - MaxListedFiles} more (see Log)", EditorStyles.miniLabel);
 
             EditorGUILayout.EndScrollView();
+        }
+
+        private static List<(string File, FileAction Action)> GetFileRows(UploadPlan plan)
+        {
+            var kept = plan.DeletesRemoteOnly ? new List<string>() : plan.RemoteOnly;
+
+            return plan.ToUpload.Select(file => (file, FileAction.Upload))
+                .Concat(plan.ToDelete.Select(file => (file, FileAction.Delete)))
+                .Concat(kept.Select(file => (file, FileAction.Keep)))
+                .ToList();
+        }
+
+        private string RemoteSize(string file)
+        {
+            return _plan.RemoteFiles.TryGetValue(file, out var remote) ? EditorUtility.FormatBytes(remote.Size) : "";
         }
 
         private string DescribeUpload(string file)
@@ -714,12 +776,17 @@ namespace DevDude.AddressablesUploader
                     ? $"Compared: {plan.ToUpload.Count} to upload, {plan.ToDelete.Count} to delete, {plan.Unchanged.Count} unchanged."
                     : "Compared: up to date.");
 
-                if (plan.ToUpload.Count + plan.ToDelete.Count > MaxListedFiles)
+                // The window lists only the first files; the log has all of them.
+                if (GetFileRows(plan).Count > MaxListedFiles)
                 {
-                    AppendLog("Files to upload:\n  " + string.Join("\n  ", plan.ToUpload));
+                    if (plan.ToUpload.Count > 0)
+                        AppendLog("Files to upload:\n  " + string.Join("\n  ", plan.ToUpload));
 
                     if (plan.ToDelete.Count > 0)
                         AppendLog("Files to delete:\n  " + string.Join("\n  ", plan.ToDelete));
+
+                    if (!plan.DeletesRemoteOnly && plan.RemoteOnly.Count > 0)
+                        AppendLog("Remote files kept:\n  " + string.Join("\n  ", plan.RemoteOnly));
                 }
             }
             catch (OperationCanceledException)
