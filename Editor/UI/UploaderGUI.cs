@@ -99,13 +99,19 @@ namespace DevDude.AddressablesUploader
         /// <summary>Field backed by <see cref="SecretStore"/>, with a Clear button. Masked unless <paramref name="masked"/> is false.</summary>
         public static void SecretField(UploaderSettings settings, SecretKind kind, GUIContent label, bool masked = true)
         {
+            if (SecretStore.FromEnvironment(kind))
+            {
+                StatusRow(StatusKind.Info, $"{label.text}: using {SecretStore.EnvironmentVariable(kind)} from the environment.");
+                return;
+            }
+
             if (!SecretStore.CanStore(settings))
             {
                 StatusRow(StatusKind.Warning, $"Save this asset before entering the {label.text}.");
                 return;
             }
 
-            var current = SecretStore.Get(settings, kind) ?? "";
+            var current = SecretStore.GetStored(settings, kind) ?? "";
 
             using (new EditorGUILayout.HorizontalScope())
             {

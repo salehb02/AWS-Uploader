@@ -40,9 +40,17 @@ https://github.com/salehb02/AWS-Uploader.git#2.0.0
 The access key ID, the secret key and the Arvan API key are stored in EditorPrefs on this computer,
 keyed to the settings asset. They are never written to the asset or committed, so each teammate
 enters their own once and can use their own keys. EditorPrefs is plain text (the registry on Windows,
-a plist on macOS), so use keys that have only the permissions listed below. Environment variables
-are not read; code that builds `UploadOptions` itself must set `UploadOptions.AccessKey` and
-`UploadOptions.SecretKey`.
+a plist on macOS), so use keys that have only the permissions listed below. Code that builds
+`UploadOptions` itself must set `UploadOptions.AccessKey` and `UploadOptions.SecretKey`.
+
+These environment variables take precedence over the stored keys, for every settings asset; the
+Inspector says when one is in use. CI machines need nothing stored.
+
+| Variable | Key |
+| --- | --- |
+| `ADDRESSABLES_UPLOAD_ACCESS_KEY` | Access key ID |
+| `ADDRESSABLES_UPLOAD_SECRET_KEY` | Secret key |
+| `ADDRESSABLES_UPLOAD_ARVAN_API_KEY` | Arvan API key, when **Purge After Upload** is `ArvanCloud` |
 
 ### Settings reference
 
@@ -154,6 +162,33 @@ public sealed class MyCdnPurger : ICdnPurger
 From code, assign it to `UploadOptions.CdnPurger`. To offer it in the settings Inspector, add it to
 `CdnProvider` and construct it in `UploaderSettings.CreateCdnPurger`.
 
+## Upload from CI
+
+Set the keys in the environment variables above, then run:
+
+```text
+Unity -batchmode -quit -projectPath . -buildTarget Android \
+      -executeMethod DevDude.AddressablesUploader.CommandLineUploader.Upload \
+      -uploadBuild -uploadProfile Production
+```
+
+It compares the build with the bucket and uploads what changed, in the same order as the window,
+then purges the CDN when the settings asset says to. The editor exits with code 1 when anything
+fails, including a CDN purge after a successful upload.
+
+| Option | Meaning |
+| --- | --- |
+| `-uploadSettings <path>` | Settings asset, e.g. `Assets/UploaderSettings.asset`. Default: the project's only settings asset. |
+| `-uploadBuild` | Run **Build Content** first: a clean content build for the active build target. |
+| `-uploadProfile <name>` | Addressables profile to build and check. Default: the active profile. |
+| `-uploadVersion <name>` | Version folder to upload. Default: the version just built, otherwise the latest. |
+| `-uploadPlatform <name>` | Platform folder to upload. Default: the one just built, otherwise the active build target. |
+| `-uploadDeleteRemoteOnly` | Delete remote-only files. The asset's **Delete Remote-Only Files** applies only to the window, where you confirm; CI deletes only with this option. |
+| `-uploadSkipProfileCheck` | Upload even when the profile check fails. Without it, a mismatch between the profile's load paths and the upload path fails the run. |
+
+`CommandLineUploader.Run(args)` does the same from your own build script, with the arguments as a
+list; it throws instead of exiting.
+
 ## Upload from code
 
 ```csharp
@@ -168,7 +203,7 @@ await uploader.UploadAsync(plan);
 
 | Problem | Check |
 | --- | --- |
-| `Access key ID is missing` or `Secret key is missing` | Paste it into the settings Inspector. Keys are stored per computer, so each teammate enters their own. |
+| `Access key ID is missing` or `Secret key is missing` | Paste it into the settings Inspector. Keys are stored per computer, so each teammate enters their own. In CI, set the environment variables. |
 | A profile load path warning | Change **Remote Folder** or the profile's remote load path so the load path ends with the upload path the window shows. |
 | Connection fails | Check endpoint, bucket, access key, secret key, region and path-style setting, then **Test Connection**. |
 | `AccessDenied` when comparing | The key needs `s3:ListBucket` on the bucket. |

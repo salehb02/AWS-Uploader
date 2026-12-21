@@ -460,20 +460,15 @@ namespace DevDude.AddressablesUploader
         /// <summary>Selects the version and platform a build wrote to, when it is inside the builds folder.</summary>
         private void SelectBuild(IEnumerable<RemoteContentPath> paths)
         {
-            foreach (var path in paths)
-            {
-                if (!AddressablesBuildLocator.TryGetVersionAndPlatform(_buildsFolder, path.BuildPath, out var version, out var platform, out _) ||
-                    !_versions.Contains(version))
-                    continue;
-
-                _version = version;
-                RefreshPlatforms();
-
-                if (_platforms.Contains(platform))
-                    _platform = platform;
-
+            if (!AddressablesProfile.TryGetBuiltVersion(paths, _buildsFolder, out var version, out var platform) ||
+                !_versions.Contains(version))
                 return;
-            }
+
+            _version = version;
+            RefreshPlatforms();
+
+            if (_platforms.Contains(platform))
+                _platform = platform;
         }
 
         private void RefreshBuilds()

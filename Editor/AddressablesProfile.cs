@@ -64,6 +64,24 @@ namespace DevDude.AddressablesUploader
             return problems;
         }
 
+        /// <summary>
+        /// The version and platform folders the profile's remote content builds to: the first remote path
+        /// that is a &lt;version&gt;/&lt;platform&gt; folder inside the builds folder.
+        /// </summary>
+        public static bool TryGetBuiltVersion(IEnumerable<RemoteContentPath> paths, string buildsFolder,
+            out string version, out string platform)
+        {
+            foreach (var path in paths)
+            {
+                if (AddressablesBuildLocator.TryGetVersionAndPlatform(buildsFolder, path.BuildPath, out version, out platform, out _))
+                    return true;
+            }
+
+            version = null;
+            platform = null;
+            return false;
+        }
+
         /// <summary>The remote build folders inside ServerData, the only ones a clean build empties.</summary>
         public static List<string> GetFoldersToClean(IEnumerable<RemoteContentPath> paths)
         {

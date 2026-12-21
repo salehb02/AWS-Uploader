@@ -110,7 +110,8 @@ namespace DevDude.AddressablesUploader
             if (string.IsNullOrEmpty(legacyAccessKey) || !SecretStore.CanStore(this))
                 return;
 
-            if (!SecretStore.Has(this, SecretKind.S3AccessKey))
+            // The stored value, not an environment variable that may be gone tomorrow.
+            if (SecretStore.GetStored(this, SecretKind.S3AccessKey) == null)
                 SecretStore.Set(this, SecretKind.S3AccessKey, legacyAccessKey);
 
             legacyAccessKey = null;

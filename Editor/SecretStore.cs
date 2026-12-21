@@ -1,3 +1,4 @@
+using System;
 using UnityEditor;
 
 namespace DevDude.AddressablesUploader
@@ -11,14 +12,42 @@ namespace DevDude.AddressablesUploader
 
     /// <summary>
     /// Stores credentials in EditorPrefs, per settings asset, so they stay on this machine and never enter
-    /// the asset or version control. Each teammate can use their own keys.
+    /// the asset or version control. Each teammate can use their own keys. An environment variable, when
+    /// set, takes precedence, so CI machines need nothing stored.
     /// </summary>
     public static class SecretStore
     {
         // Kept from earlier versions so stored secrets survive the rename.
         private const string Prefix = "DevDude.AWSUploader.Secret.";
 
+        /// <summary>The environment variable that overrides the stored value, for CI.</summary>
+        public static string EnvironmentVariable(SecretKind kind)
+        {
+            switch (kind)
+            {
+                case SecretKind.S3AccessKey: return "ADDRESSABLES_UPLOAD_ACCESS_KEY";
+                case SecretKind.S3SecretKey: return "ADDRESSABLES_UPLOAD_SECRET_KEY";
+                case SecretKind.ArvanApiKey: return "ADDRESSABLES_UPLOAD_ARVAN_API_KEY";
+                default: throw new ArgumentOutOfRangeException(nameof(kind), kind, null);
+            }
+        }
+
+        /// <summary>True when the value comes from <see cref="EnvironmentVariable"/>.</summary>
+        public static bool FromEnvironment(SecretKind kind)
+        {
+            return !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(EnvironmentVariable(kind)));
+        }
+
+        /// <summary>The environment variable when set, otherwise the value stored on this computer.</summary>
         public static string Get(UploaderSettings settings, SecretKind kind)
+        {
+            return FromEnvironment(kind)
+                ? Environment.GetEnvironmentVariable(EnvironmentVariable(kind)).Trim()
+                : GetStored(settings, kind);
+        }
+
+        /// <summary>The value stored on this computer, ignoring the environment.</summary>
+        public static string GetStored(UploaderSettings settings, SecretKind kind)
         {
             var key = GetPrefKey(settings, kind);
             return key == null ? null : NullIfEmpty(EditorPrefs.GetString(key, ""));
