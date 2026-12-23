@@ -1,11 +1,11 @@
 {
-  "name": "com.devdude.aws-uploader",
-  "version": "3.0.0",
-  "displayName": "Addressables S3 Uploader",
+  "name": "com.devdude.addressables-uploader",
+  "version": "3.0.1",
+  "displayName": "Addressables Uploader",
   "description": "Compare and upload Unity Addressables builds to S3-compatible storage from the editor or CI, with Addressables profile checks, per-file Cache-Control and optional CDN purge.",
   "unity": "2022.3",
-  "documentationUrl": "https://github.com/salehb02/AWS-Uploader#readme",
-  "licensesUrl": "https://github.com/salehb02/AWS-Uploader/blob/main/LICENSE",
+  "documentationUrl": "https://github.com/salehb02/Addressables-Uploader#readme",
+  "licensesUrl": "https://github.com/salehb02/Addressables-Uploader/blob/main/LICENSE",
   "keywords": [
     "addressables",
     "s3",

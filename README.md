@@ -1,4 +1,4 @@
-# Addressables S3 Uploader
+# Addressables Uploader
 
 Compare a Unity Addressables build with the files in an S3-compatible bucket, upload only what
 changed, and optionally purge the CDN in front of it.
@@ -21,7 +21,7 @@ so the package cannot conflict with another copy of the AWS SDK in your project.
 In Unity, open **Window > Package Manager**, select **+ > Add package from git URL**, and enter:
 
 ```text
-https://github.com/salehb02/AWS-Uploader.git#3.0.0
+https://github.com/salehb02/Addressables-Uploader.git#3.0.1
 ```
 
 ## Setup (once per project)
@@ -212,6 +212,12 @@ await uploader.UploadAsync(plan);
 ```
 
 ## Upgrading
+
+### From 3.0.0 or older: new package name
+
+The package is now `com.devdude.addressables-uploader` (it was `com.devdude.aws-uploader`), and the
+repository is `Addressables-Uploader`. Unity treats the new name as a different package, so remove the
+old one in the Package Manager before adding the new version. Settings assets and stored keys are kept.
 
 ### From 2.0.0 to 3.0.0
 
